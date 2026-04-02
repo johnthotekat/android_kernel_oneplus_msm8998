@@ -399,6 +399,8 @@ LINUXINCLUDE    := \
 		-Iarch/$(hdr-arch)/include/generated \
 		$(if $(KBUILD_SRC), -I$(srctree)/include) \
 		-Iinclude \
+		-I$(srctree)/drivers/media/platform/msm/camera_v2/sensor/io \
+		-I$(srctree)/drivers/media/platform/msm/camera_v2/isp \
 		$(USERINCLUDE)
 
 KBUILD_CPPFLAGS := -D__KERNEL__
