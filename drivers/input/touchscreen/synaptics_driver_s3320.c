@@ -485,6 +485,10 @@ struct synaptics_ts_data {
 #if defined(CONFIG_FB)
 	struct notifier_block fb_notif;
 #endif
+	/******IRQ storm throttle******/
+	unsigned long last_irq_jiffies;
+	unsigned int irq_burst_count;
+
 	/******gesture*******/
 	uint32_t gestures_enable;
 	int in_gesture_mode;
@@ -1699,6 +1703,15 @@ static void synaptics_ts_work_func(struct work_struct *work)
 		int_key_report_s3508(ts);
 	}
 
+	/*
+	 * Drain any remaining unhandled interrupt bits.
+	 * If inte has bits we don't handle (0x02, 0x08, 0x20, 0x40),
+	 * the level-triggered IRQ line may stay asserted.
+	 * Re-read the status register to ensure it's fully cleared.
+	 */
+#define S3320_HANDLED_INTE_BITS	0x15	/* bits 0x01, 0x04, 0x10 */
+	if (inte & ~S3320_HANDLED_INTE_BITS)
+		synaptics_rmi4_i2c_read_word(ts->client, F01_RMI_DATA_BASE);
 
 END:
 	//ret = set_changer_bit(ts);
@@ -1720,9 +1733,41 @@ static enum hrtimer_restart synaptics_ts_timer_func(struct hrtimer *timer)
 	return HRTIMER_NORESTART;
 }
 #else
+#define S3320_IRQ_BURST_THRESHOLD	20	/* max IRQs before throttle */
+#define S3320_IRQ_BURST_WINDOW_MS	2	/* burst detection window */
+#define S3320_IRQ_BACKOFF_MS		30	/* backoff sleep on storm */
+
 static irqreturn_t synaptics_irq_thread_fn(int irq, void *dev_id)
 {
 	struct synaptics_ts_data *ts = (struct synaptics_ts_data *)dev_id;
+	int ret;
+
+	/*
+	 * Workaround for level-triggered IRQ storm on S3320.
+	 * If the touchscreen controller holds the IRQ line low due to an
+	 * unhandled interrupt source, we get ~1000 IRQs/sec even at idle.
+	 * Detect rapid-fire IRQs and throttle them to save CPU/battery.
+	 */
+	if (time_is_after_jiffies(ts->last_irq_jiffies +
+				  msecs_to_jiffies(S3320_IRQ_BURST_WINDOW_MS))) {
+		ts->irq_burst_count++;
+		if (ts->irq_burst_count > S3320_IRQ_BURST_THRESHOLD) {
+			touch_disable(ts);
+			msleep(S3320_IRQ_BACKOFF_MS);
+			/* Select page 0 and re-read status to clear stuck IRQ */
+			ret = synaptics_rmi4_i2c_write_byte(ts->client, 0xff, 0x00);
+			if (ret >= 0)
+				synaptics_rmi4_i2c_read_word(ts->client,
+							     F01_RMI_DATA_BASE);
+			touch_enable(ts);
+			ts->irq_burst_count = 0;
+			ts->last_irq_jiffies = jiffies;
+			return IRQ_HANDLED;
+		}
+	} else {
+		ts->irq_burst_count = 0;
+	}
+	ts->last_irq_jiffies = jiffies;
 
 	touch_disable(ts);
 	synaptics_ts_work_func(&ts->report_work);

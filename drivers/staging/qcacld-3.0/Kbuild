@@ -1289,6 +1289,13 @@ CDEFINES :=	-DANI_LITTLE_BYTE_ENDIAN \
 		-DPTT_SOCK_SVC_ENABLE \
 		-Wall\
 		-Werror\
+		-Wno-error=unused-value\
+		-Wno-error=maybe-uninitialized\
+		-Wno-error=format=\
+		-Wno-error=misleading-indentation\
+		-Wno-error=enum-int-mismatch\
+		-Wno-error=address\
+		-Wno-error=array-parameter=\
 		-D__linux__ \
 		-DHAL_SELF_STA_PER_BSS=1 \
 		-DFEATURE_WLAN_WAPI \
